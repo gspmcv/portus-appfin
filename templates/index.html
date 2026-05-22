@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ title }}</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;margin:0;background:#f4f7fb;color:#102033}
+    header{background:#0b3558;color:white;padding:24px 28px}
+    h1{margin:0;font-size:28px} h2{margin-top:0;color:#0b3558}
+    main{padding:24px;max-width:1280px;margin:auto}
+    .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.card{background:white;border-radius:16px;box-shadow:0 8px 24px #0b35581a;padding:18px;margin-bottom:18px}
+    label{font-weight:700;font-size:14px;display:block;margin-bottom:6px} input,select,button{font-size:16px;padding:10px 12px;border:1px solid #c7d3e0;border-radius:10px}button{background:#0b65a3;color:white;border:none;font-weight:700;cursor:pointer}button.secondary{background:#6b7280}
+    .metric{background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px}.metric .k{font-size:13px;color:#64748b}.metric .v{font-size:24px;font-weight:800;margin-top:4px}
+    table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid #e5e7eb;padding:8px;text-align:right}th:first-child,td:first-child{text-align:left}th{background:#f1f5f9;color:#334155}.log{background:#0f172a;color:#d1e7ff;border-radius:12px;padding:12px;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;max-height:190px;overflow:auto}
+    .pill{display:inline-block;border-radius:999px;padding:4px 9px;font-size:12px;font-weight:700}.hindcast{background:#dbeafe;color:#1d4ed8}.forecast{background:#dcfce7;color:#166534}.warn{background:#fff7ed;color:#c2410c}
+    iframe{width:100%;height:520px;border:0;border-radius:14px;background:white}
+    @media(max-width:900px){.grid{grid-template-columns:1fr 1fr}}@media(max-width:600px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<header>
+  <h1>GÁLIBO OPERATIVO - DÁRSENA DE CAN BARBERÀ</h1>
+  <p>PORTUS Palma 3851 + forecast propio ECMWF → marea meteorológica → astronómica → nivel total.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Parámetros de cálculo</h2>
+    <div class="grid">
+      <div><label>Altura fija puente / intradós (m)</label><input id="altura" value="2.80" /></div>
+      <div><label>Referencia nivel mar</label><select id="referencia"><option value="nivel_medio">Nivel Medio Local</option><option value="cero_puerto">Cero del Puerto</option></select></div>
+      <div style="display:flex;align-items:end"><button onclick="cargar(false)">Actualizar cálculo</button></div>
+      <div style="display:flex;align-items:end"><button class="secondary" onclick="cargar(true)">Forzar nuestro forecast</button></div>
+    </div>
+  </section>
+
+  <section class="grid">
+    <div class="metric"><div class="k">Hora actual</div><div class="v" id="hora">--</div></div>
+    <div class="metric"><div class="k">Gálibo actual PORTUS</div><div class="v" id="galibo">-- m</div></div>
+    <div class="metric"><div class="k">Nivel del mar PORTUS</div><div class="v" id="nivel">-- m</div></div>
+    <div class="metric"><div class="k">Presión / agua</div><div class="v" id="meteo">--</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Gráfica de gálibo y nivel del mar</h2>
+    <p><span class="pill hindcast">PORTUS hindcast/forecast</span> <span class="pill forecast">Nuestro forecast añadido solo donde hay predicción ECMWF+astro</span></p>
+    <canvas id="chart" height="115"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Pleamares y bajamares - próximos 3 días</h2>
+    <table><thead><tr><th>Tipo</th><th>Fecha / hora</th><th>Nivel mar</th><th>Gálibo</th></tr></thead><tbody id="pleas"><tr><td colspan="4">Pendiente de cargar.</td></tr></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2>Nivel del mar en tabla</h2>
+    <table><thead><tr><th>Fecha / hora</th><th>Tramo</th><th>Nivel PORTUS</th><th>Astro PORTUS</th><th>Residual PORTUS</th><th>Gálibo PORTUS</th><th>Nivel nuestro</th><th>Gálibo nuestro</th></tr></thead><tbody id="tabla"><tr><td colspan="8">Pendiente de cargar.</td></tr></tbody></table>
+  </section>
+
+  <section class="card"><h2>Registro</h2><div class="log" id="logs">Preparado.</div></section>
+
+  <section class="card"><h2>Widget oficial PORTUS - Nivel del mar</h2><iframe src="{{ portus_widget_url }}"></iframe></section>
+</main>
+<script>
+let chart;
+function fmt(x){return x===null||x===undefined||Number.isNaN(x)?'--':Number(x).toFixed(2)}
+async function cargar(force){
+  const altura = document.getElementById('altura').value;
+  const referencia = document.getElementById('referencia').value;
+  const url = `/api/galibo?altura=${encodeURIComponent(altura)}&referencia=${encodeURIComponent(referencia)}${force?'&force_forecast=1':''}`;
+  document.getElementById('logs').textContent = force ? 'Forzando descarga/proceso de nuestro forecast...' : 'Cargando datos...';
+  const r = await fetch(url);
+  const data = await r.json();
+  if(!data.ok){document.getElementById('logs').textContent = (data.logs||[]).join('\n') || data.error; return;}
+  document.getElementById('hora').textContent = data.hora_actual;
+  document.getElementById('galibo').textContent = fmt(data.galibo_actual)+' m';
+  document.getElementById('nivel').textContent = fmt(data.nivel_actual)+' m';
+  document.getElementById('meteo').textContent = `${data.meteo?.presion ?? '--'} hPa / ${data.meteo?.temperatura ?? '--'} ºC`;
+  document.getElementById('logs').textContent = data.logs.join('\n');
+
+  const labels = data.datos.map(p=>p.short_label);
+  const portusGalibo = data.datos.map(p=>p.galibo);
+  const nuestroGalibo = data.datos.map(p=>p.nuestro_galibo ?? null);
+  const portusNivel = data.datos.map(p=>p.nivel_referencia);
+  const nuestroNivel = data.datos.map(p=>p.nuestro_nivel_total ?? null);
+  const nowIndex = data.datos.findIndex(p=>p.tipo_tramo==='forecast');
+  const ctx = document.getElementById('chart');
+  if(chart) chart.destroy();
+  chart = new Chart(ctx, {type:'line', data:{labels, datasets:[
+    {label:'Gálibo PORTUS', data:portusGalibo, borderWidth:2, pointRadius:0, tension:.25},
+    {label:'Gálibo nuestro forecast', data:nuestroGalibo, borderWidth:3, pointRadius:2, borderDash:[7,4], tension:.25},
+    {label:'Nivel mar PORTUS', data:portusNivel, borderWidth:1.5, pointRadius:0, yAxisID:'y1', tension:.25},
+    {label:'Nivel nuestro forecast', data:nuestroNivel, borderWidth:2, pointRadius:1, borderDash:[3,3], yAxisID:'y1', tension:.25},
+  ]}, options:{responsive:true, interaction:{mode:'index',intersect:false}, plugins:{legend:{position:'bottom'}, tooltip:{callbacks:{afterBody(items){const i=items[0].dataIndex; return data.datos[i].tipo_tramo==='forecast'?'Forecast':'Hindcast';}}}}, scales:{y:{title:{display:true,text:'Gálibo (m)'}}, y1:{position:'right', grid:{drawOnChartArea:false}, title:{display:true,text:'Nivel mar (m)'}}}}});
+
+  document.getElementById('pleas').innerHTML = data.pleas_bajas.map(p=>`<tr><td>${p.tipo}</td><td>${p.hora}</td><td>${fmt(p.nivel)}</td><td>${fmt(p.galibo)}</td></tr>`).join('') || '<tr><td colspan="4">Sin eventos.</td></tr>';
+  document.getElementById('tabla').innerHTML = data.tabla_nivel.map(p=>`<tr><td>${p.hora}</td><td><span class="pill ${p.tramo==='forecast'?'forecast':'hindcast'}">${p.tramo}</span></td><td>${fmt(p.nivel_mar)}</td><td>${fmt(p.marea_astronomica)}</td><td>${fmt(p.residual)}</td><td>${fmt(p.galibo)}</td><td>${fmt(p.nuestro_nivel)}</td><td>${fmt(p.nuestro_galibo)}</td></tr>`).join('');
+}
+cargar(false);
+</script>
+</body>
+</html>
